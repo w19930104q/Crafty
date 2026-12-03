@@ -4,6 +4,68 @@
 
   module("Collision");
 
+  test("hit and raycast use the entity's own spatial map", function(_) {
+    var largeMap = new Crafty.HashMap(64);
+    var towerMap = new Crafty.HashMap(12);
+    var player = Crafty.e("2D, Collision, solid").attr({
+      x: 12,
+      y: 12,
+      w: 5,
+      h: 5
+    });
+    var towerWall = Crafty.e("2D, Collision, solid").attr({
+      x: 16,
+      y: 12,
+      w: 5,
+      h: 5
+    });
+    var largeWall = Crafty.e("2D, Collision, solid").attr({
+      x: 64,
+      y: 12,
+      w: 5,
+      h: 5
+    });
+    var results;
+
+    Crafty.map.remove(player._entry);
+    player._entry = largeMap.insert(player, player._entry);
+    Crafty.map.remove(towerWall._entry);
+    towerWall._entry = towerMap.insert(towerWall, towerWall._entry);
+    Crafty.map.remove(largeWall._entry);
+    largeWall._entry = largeMap.insert(largeWall, largeWall._entry);
+
+    results = player.hit("solid");
+    _.strictEqual(results, null, "entities in different maps do not collide");
+
+    largeMap.remove(player._entry);
+    player._entry = towerMap.insert(player, player._entry);
+    results = player.hit("solid");
+    _.strictEqual(results.length, 1, "moved entity hits its new map neighbor");
+    _.strictEqual(
+      results[0].obj,
+      towerWall,
+      "hit list contains only map neighbor"
+    );
+
+    var towerRay = towerMap.raycast({ _x: 0, _y: 14 }, { x: 1, y: 0 });
+    var largeRay = largeMap.raycast({ _x: 0, _y: 14 }, { x: 1, y: 0 }, -1);
+
+    _.strictEqual(towerRay.length, 2, "tower map returns its own ray hits");
+    _.strictEqual(
+      towerRay[0].obj,
+      player,
+      "tower ray starts inside moved player"
+    );
+    _.strictEqual(towerRay[0].x, 12, "tower ray intersection x is stable");
+    _.strictEqual(towerRay[1].obj, towerWall, "tower ray then hits tower wall");
+    _.strictEqual(towerRay[1].x, 16, "tower wall intersection x is stable");
+    _.strictEqual(towerRay[0].y, 14, "tower ray intersection y is stable");
+    _.strictEqual(largeRay.length, 1, "large map returns one ray hit");
+    _.strictEqual(largeRay[0].obj, largeWall, "large ray hits large wall");
+    _.strictEqual(largeRay[0].x, 64, "large ray intersection x is stable");
+    _.strictEqual(largeRay[0].y, 14, "large ray intersection y is stable");
+  });
+
   test("Collision constructors", function(_) {
     var newHitboxEvents = 0;
     var e = Crafty.e("2D, Collision").bind("NewHitbox", function(newHitbox) {

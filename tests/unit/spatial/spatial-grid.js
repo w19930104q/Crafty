@@ -128,9 +128,16 @@
   module("Spatial map");
 
   test("HashMap - constructor", function(_) {
-    // TODO test constructor with different cellsize
     var newMap = new Crafty.HashMap();
+    var smallMap = new Crafty.HashMap(12);
     _.notDeepEqual(newMap, Crafty.map, "Properties are different");
+    _.strictEqual(newMap.cellsize, 64, "default map keeps 64 pixel cells");
+    _.strictEqual(smallMap.cellsize, 12, "custom map keeps its cell size");
+    _.strictEqual(
+      Crafty.HashMap.cellsize(),
+      64,
+      "static default cell size remains 64 pixels"
+    );
 
     newMap.__SOME_PROPERTY__ = "__SOME_PROPERTY__";
     _.strictEqual(
@@ -142,6 +149,153 @@
       Crafty.map.__SOME_PROPERTY__,
       "__SOME_PROPERTY__",
       "Property not set on other instance"
+    );
+  });
+
+  test("HashMap - isolated maps keep their own cells, queries and rays", function(_) {
+    var largeMap = new Crafty.HashMap(64);
+    var towerMap = new Crafty.HashMap(12);
+    var sharedRect = { _x: 10, _y: 10, _w: 20, _h: 20 };
+    var largeObject = { _x: 64, _y: 64, _w: 10, _h: 10 };
+    var towerObject = { _x: 12, _y: 12, _w: 5, _h: 5 };
+    var largeRayHits = [];
+    var towerRayHits = [];
+    var largeResults;
+    var towerResults;
+
+    largeMap.insert(largeObject);
+    towerMap.insert(towerObject);
+
+    _.deepEqual(
+      largeMap.key(sharedRect),
+      {
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0
+      },
+      "large map uses 64 pixel cells"
+    );
+    _.deepEqual(
+      towerMap.key(sharedRect),
+      {
+        x1: 0,
+        y1: 0,
+        x2: 2,
+        y2: 2
+      },
+      "tower map uses 12 pixel cells"
+    );
+
+    largeResults = largeMap.search(sharedRect);
+    towerResults = towerMap.search(sharedRect);
+    _.strictEqual(
+      largeResults.length,
+      0,
+      "large map does not return tower map candidates"
+    );
+    _.strictEqual(
+      towerResults[0],
+      towerObject,
+      "tower map returns only its own candidate"
+    );
+    largeResults = largeMap.search(sharedRect);
+    _.strictEqual(
+      largeResults.length,
+      0,
+      "querying the second map does not contaminate the first map"
+    );
+
+    largeMap.traverseRay({ _x: 0, _y: 69 }, EAST, function(obj) {
+      largeRayHits.push(obj);
+    });
+    towerMap.traverseRay({ _x: 0, _y: 14 }, EAST, function(obj) {
+      towerRayHits.push(obj);
+    });
+
+    _.strictEqual(
+      largeRayHits[0],
+      largeObject,
+      "large ray hits its own object"
+    );
+    _.strictEqual(
+      largeRayHits.indexOf(towerObject),
+      -1,
+      "large ray never visits tower map cells"
+    );
+    _.strictEqual(
+      towerRayHits[0],
+      towerObject,
+      "tower ray hits its own object"
+    );
+    _.strictEqual(
+      towerRayHits.indexOf(largeObject),
+      -1,
+      "tower ray never visits large map cells"
+    );
+  });
+
+  test("HashMap - moving an entry between maps keeps position and hit list isolated", function(_) {
+    var largeMap = new Crafty.HashMap(64);
+    var towerMap = new Crafty.HashMap(12);
+    var entity = Crafty.e("2D, Collision").attr({
+      x: 12,
+      y: 12,
+      w: 5,
+      h: 5
+    });
+    var query = { _x: 10, _y: 10, _w: 20, _h: 20 };
+    var largeResults;
+    var towerResults;
+    Crafty.map.remove(entity._entry);
+    var entry = largeMap.insert(entity, entity._entry);
+    largeResults = largeMap.search(query);
+    towerResults = towerMap.search(query);
+
+    _.strictEqual(
+      largeResults[0],
+      entity,
+      "entity is initially queryable in the large map"
+    );
+    _.strictEqual(
+      towerResults.length,
+      0,
+      "tower map has no candidates before the entity moves"
+    );
+
+    largeMap.remove(entry);
+    entry = towerMap.insert(entity, entry);
+    largeResults = largeMap.search(query);
+    towerResults = towerMap.search(query);
+
+    _.strictEqual(entry.map, towerMap, "entry belongs to the tower map");
+    _.strictEqual(largeResults.length, 0, "old map drops the moved entity");
+    _.strictEqual(
+      towerResults[0],
+      entity,
+      "new map returns the moved entity at its existing position"
+    );
+    _.strictEqual(entity.x, 12, "moved entity keeps its x position");
+    _.strictEqual(entity.y, 12, "moved entity keeps its y position");
+
+    entity.freeze();
+    _.strictEqual(
+      towerMap.search(query).length,
+      0,
+      "freeze removes the entity from its current map"
+    );
+    entity.unfreeze();
+    _.strictEqual(
+      towerMap.search(query)[0],
+      entity,
+      "unfreeze restores the entity to the same map"
+    );
+
+    entity.destroy();
+    _.strictEqual(
+      towerMap.search(query).length,
+      0,
+      "destroy removes the entity from its current map"
     );
   });
 

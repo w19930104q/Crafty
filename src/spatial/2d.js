@@ -318,7 +318,7 @@ Crafty.c("2D", {
                 this._parent.detach(this);
             }
 
-            Crafty.map.remove(this._entry);
+            this._entry.map.remove(this._entry);
 
             this.detach();
         });
@@ -326,10 +326,10 @@ Crafty.c("2D", {
 
     events: {
         Freeze: function() {
-            Crafty.map.remove(this._entry);
+            this._entry.map.remove(this._entry);
         },
         Unfreeze: function() {
-            this._entry = Crafty.map.insert(this, this._entry);
+            this._entry = this._entry.map.insert(this, this._entry);
         }
     },
 

@@ -15,9 +15,8 @@
  * - [Broad-Phase Collision Detection with CUDA](http://http.developer.nvidia.com/GPUGems3/gpugems3_ch32.html)
  * @see Crafty.map
  */
-var cellsize, // TODO: make cellsize an instance property, so multiple maps with different cellsizes can be created
-    SPACE = " ",
-    keyHolder = {}; // temp object for reuse
+var DEFAULT_CELLSIZE = 64,
+    SPACE = " ";
 
 /**@
  * #Crafty.HashMap.constructor
@@ -31,7 +30,9 @@ var cellsize, // TODO: make cellsize an instance property, so multiple maps with
  * And create `this.map`.
  */
 var HashMap = function(cell) {
-    cellsize = cell || 64;
+    this.cellsize = cell || DEFAULT_CELLSIZE;
+    this.keyHolder = {};
+    this._searchHolder = [];
     this.map = {};
 
     this.boundsDirty = false;
@@ -65,7 +66,7 @@ var HashMap = function(cell) {
  *
  * @see Crafty.HashMap.constructor
  */
-HashMap.key = function(obj, keys) {
+function key(obj, cellsize, keys) {
     obj = obj._cbr || obj._mbr || obj;
     keys = keys || {};
 
@@ -74,15 +75,19 @@ HashMap.key = function(obj, keys) {
     keys.x2 = Math.floor((obj._w + obj._x) / cellsize);
     keys.y2 = Math.floor((obj._h + obj._y) / cellsize);
     return keys;
+}
+
+HashMap.key = function(obj, keys) {
+    return key(obj, DEFAULT_CELLSIZE, keys);
 };
 
 HashMap.hash = function(keys) {
     return keys.x1 + SPACE + keys.y1 + SPACE + keys.x2 + SPACE + keys.y2;
 };
 
-// TODO make this an instance property getter
+// Static helper uses the default cell size; each map stores its own cell size.
 HashMap.cellsize = function() {
-    return cellsize;
+    return DEFAULT_CELLSIZE;
 };
 
 /**@
@@ -94,6 +99,19 @@ HashMap.cellsize = function() {
  * @see Crafty.HashMap
  */
 HashMap.prototype = {
+    /**@
+     * #Crafty.map.key
+     * @comp Crafty.map
+     * @kind Method
+     *
+     * @sign public Object Crafty.map.key(Object obj[, Object keys])
+     *
+     * Calculate grid cell indices using this map's cell size.
+     */
+    key: function(obj, keys) {
+        return key(obj, this.cellsize, keys);
+    },
+
     /**@
      * #Crafty.map.insert
      * @comp Crafty.map
@@ -115,7 +133,8 @@ HashMap.prototype = {
      */
     insert: function(obj, entry) {
         var i, j, hash;
-        var keys = HashMap.key(obj, entry && entry.keys);
+        var keys = this.key(obj, entry && entry.keys);
+        if (entry) entry.map = this;
         entry = entry || new Entry(keys, obj, this);
 
         //insert into all x buckets
@@ -165,7 +184,7 @@ HashMap.prototype = {
      */
     _searchHolder: [],
     search: function(rect, results) {
-        var keys = HashMap.key(rect, keyHolder),
+        var keys = this.key(rect, this.keyHolder),
             i,
             j,
             k,
@@ -220,7 +239,7 @@ HashMap.prototype = {
      * @see Crafty.map.search
      */
     unfilteredSearch: function(rect, results) {
-        var keys = HashMap.key(rect, keyHolder),
+        var keys = this.key(rect, this.keyHolder),
             i,
             j,
             k,
@@ -277,6 +296,7 @@ HashMap.prototype = {
                     //loop over objs in cell and delete
                     for (m = 0; m < n; m++)
                         if (cell[m] && cell[m][0] === obj[0]) cell.splice(m, 1);
+                    if (!cell.length) delete this.map[hash];
                 }
             }
         }
@@ -308,18 +328,20 @@ HashMap.prototype = {
         //First delete current object from appropriate cells
         for (i = keys.x1; i <= keys.x2; i++) {
             for (j = keys.y1; j <= keys.y2; j++) {
-                cell = this.map[(i << 16) ^ j];
+                var hash = (i << 16) ^ j;
+                cell = this.map[hash];
                 if (cell) {
                     n = cell.length;
                     //loop over objs in cell and delete
                     for (m = 0; m < n; m++)
                         if (cell[m] && cell[m][0] === obj[0]) cell.splice(m, 1);
+                    if (!cell.length) delete this.map[hash];
                 }
             }
         }
 
         //update keys
-        HashMap.key(obj, keys);
+        this.key(obj, keys);
 
         //insert into all rows and columns
         for (i = keys.x1; i <= keys.x2; i++) {
@@ -573,7 +595,7 @@ HashMap.prototype = {
         };
 
         var keyBounds = this._keyBoundaries();
-        var keys = HashMap.key(origin, keyHolder);
+        var keys = this.key(origin, this.keyHolder);
 
         // calculate col & row cell indices
         var currentCol = keys.x1,
@@ -588,9 +610,13 @@ HashMap.prototype = {
 
         // first, next cell edge in absolute coordinates
         var firstCellEdgeX =
-                dirX >= 0 ? (currentCol + 1) * cellsize : currentCol * cellsize,
+                dirX >= 0
+                    ? (currentCol + 1) * this.cellsize
+                    : currentCol * this.cellsize,
             firstCellEdgeY =
-                dirY >= 0 ? (currentRow + 1) * cellsize : currentRow * cellsize;
+                dirY >= 0
+                    ? (currentRow + 1) * this.cellsize
+                    : currentRow * this.cellsize;
 
         // distance from origin to previous cell edge
         var previousDistance = -Infinity;
@@ -605,12 +631,12 @@ HashMap.prototype = {
         if (dirX !== 0) {
             norm = 1.0 / dirX;
             nextDistanceX = (firstCellEdgeX - origin._x) * norm;
-            deltaDistanceX = cellsize * stepCol * norm;
+            deltaDistanceX = this.cellsize * stepCol * norm;
         }
         if (dirY !== 0) {
             norm = 1.0 / dirY;
             nextDistanceY = (firstCellEdgeY - origin._y) * norm;
-            deltaDistanceY = cellsize * stepRow * norm;
+            deltaDistanceY = this.cellsize * stepRow * norm;
         }
 
         // advance starting cell to be inside of map bounds
@@ -677,7 +703,7 @@ Entry.prototype = {
     update: function(rect) {
         //check if buckets change
         if (
-            HashMap.hash(HashMap.key(rect, keyHolder)) !==
+            HashMap.hash(this.map.key(rect, this.map.keyHolder)) !==
             HashMap.hash(this.keys)
         ) {
             this.map.refresh(this);

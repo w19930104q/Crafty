@@ -171,7 +171,7 @@ Crafty.c("Supportable", {
         if (!ground) {
             var obj,
                 oarea,
-                results = Crafty.map.unfilteredSearch(area),
+                results = this._entry.map.unfilteredSearch(area),
                 i = 0,
                 l = results.length;
 

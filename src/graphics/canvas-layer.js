@@ -397,7 +397,7 @@ Crafty._registerLayerTemplate("Canvas", {
     _createDirtyCells: function(view) {
         var changed = this._changedObjs,
             dirtyCells = this._dirtyCells;
-        var viewKeys = Crafty.HashMap.key(view, this._viewKeys);
+        var viewKeys = Crafty.map.key(view, this._viewKeys);
 
         var i, l, j, k, obj, keys;
         for (i = 0, l = changed.length; i < l; i++) {
@@ -444,7 +444,7 @@ Crafty._registerLayerTemplate("Canvas", {
     // pushes the corresponding dirty rectangles onto the stack.
     //
     _createDirtyRects: function() {
-        var cellsize = Crafty.HashMap.cellsize(),
+        var cellsize = Crafty.map.cellsize,
             dirtyCells = this._dirtyCells,
             dirtyRects = this._dirtyRects;
 
