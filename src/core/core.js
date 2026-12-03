@@ -1563,6 +1563,186 @@ Crafty.extend({
         return this;
     },
 
+    /**
+     * @private
+     * Capture the entity, event, and spatial indexes that a synchronous
+     * scene transition may change. The snapshot is only used to roll back
+     * a failed transition; successful transitions discard it.
+     */
+    _captureSceneSnapshot: function() {
+        function cloneCallbacks(callbacks) {
+            var snapshot = {};
+            var eventName;
+            var source;
+            var copy;
+
+            for (eventName in callbacks) {
+                if (!callbacks.hasOwnProperty(eventName)) continue;
+                source = callbacks[eventName];
+                if (!source || source.length === 0) continue;
+
+                copy = source.slice();
+                copy.context = source.context;
+                copy.depth = 0;
+                snapshot[eventName] = copy;
+            }
+            return snapshot;
+        }
+
+        var entitySnapshots = {};
+        var componentSnapshots = {};
+        var systemSnapshots = {};
+        var handlerSnapshots = {};
+        var entityId;
+        var componentName;
+        var entityMap;
+        var systemName;
+        var eventName;
+        var handlerMap;
+        var handlerId;
+        var sourceHandlers;
+        var handlerCopy;
+        var mapSnapshot = null;
+
+        for (entityId in entities) {
+            if (!entities.hasOwnProperty(entityId) || !entities[entityId]) continue;
+            entitySnapshots[entityId] = {
+                entity: entities[entityId],
+                callbacks: cloneCallbacks(entities[entityId]._callbacks || {})
+            };
+        }
+
+        for (componentName in compEntities) {
+            if (!compEntities.hasOwnProperty(componentName)) continue;
+            componentSnapshots[componentName] = {};
+            entityMap = compEntities[componentName];
+            for (entityId in entityMap) {
+                if (entityMap.hasOwnProperty(entityId)) {
+                    componentSnapshots[componentName][entityId] = entityMap[entityId];
+                }
+            }
+        }
+
+        for (systemName in Crafty._systems) {
+            if (!Crafty._systems.hasOwnProperty(systemName)) continue;
+            var system = Crafty._systems[systemName];
+            if (system && system._callbacks) {
+                systemSnapshots[systemName] = cloneCallbacks(system._callbacks);
+            }
+        }
+
+        for (eventName in handlers) {
+            if (!handlers.hasOwnProperty(eventName)) continue;
+            handlerSnapshots[eventName] = {};
+            handlerMap = handlers[eventName];
+            for (handlerId in handlerMap) {
+                if (!handlerMap.hasOwnProperty(handlerId)) continue;
+                sourceHandlers = handlerMap[handlerId];
+                if (!sourceHandlers) continue;
+                handlerCopy = sourceHandlers.slice();
+                handlerCopy.context = sourceHandlers.context;
+                handlerCopy.depth = 0;
+                handlerSnapshots[eventName][handlerId] = handlerCopy;
+            }
+        }
+
+        if (Crafty.map && Crafty.map.map) {
+            var mapCells = {};
+            for (var mapHash in Crafty.map.map) {
+                if (Crafty.map.map.hasOwnProperty(mapHash)) {
+                    mapCells[mapHash] = Crafty.map.map[mapHash].slice();
+                }
+            }
+            mapSnapshot = {
+                map: Crafty.map,
+                cells: mapCells,
+                boundsDirty: Crafty.map.boundsDirty,
+                coordBoundsDirty: Crafty.map.coordBoundsDirty,
+                boundsHash: Crafty.clone(Crafty.map.boundsHash),
+                boundsCoords: Crafty.clone(Crafty.map.boundsCoords)
+            };
+        }
+
+        return {
+            guid: GUID,
+            entities: entitySnapshots,
+            components: componentSnapshots,
+            systems: systemSnapshots,
+            craftyCallbacks: cloneCallbacks(Crafty._callbacks || {}),
+            handlers: handlerSnapshots,
+            map: mapSnapshot
+        };
+    },
+
+    /**
+     * @private
+     * Restore a snapshot captured by `_captureSceneSnapshot`.
+     */
+    _restoreSceneSnapshot: function(snapshot) {
+        if (!snapshot) return;
+
+        var entityId;
+        var componentName;
+        var eventName;
+        var systemName;
+        var record;
+
+        GUID = snapshot.guid;
+
+        for (entityId in entities) {
+            if (entities.hasOwnProperty(entityId)) delete entities[entityId];
+        }
+        for (entityId in snapshot.entities) {
+            if (!snapshot.entities.hasOwnProperty(entityId)) continue;
+            record = snapshot.entities[entityId];
+            entities[entityId] = record.entity;
+            record.entity._callbacks = record.callbacks;
+        }
+
+        for (componentName in compEntities) {
+            if (compEntities.hasOwnProperty(componentName)) delete compEntities[componentName];
+        }
+        for (componentName in snapshot.components) {
+            if (snapshot.components.hasOwnProperty(componentName)) {
+                compEntities[componentName] = snapshot.components[componentName];
+            }
+        }
+
+        for (systemName in snapshot.systems) {
+            if (
+                snapshot.systems.hasOwnProperty(systemName) &&
+                Crafty._systems[systemName]
+            ) {
+                Crafty._systems[systemName]._callbacks = snapshot.systems[systemName];
+            }
+        }
+
+        Crafty._callbacks = snapshot.craftyCallbacks;
+
+        for (eventName in handlers) {
+            if (handlers.hasOwnProperty(eventName)) delete handlers[eventName];
+        }
+        for (eventName in snapshot.handlers) {
+            if (snapshot.handlers.hasOwnProperty(eventName)) {
+                handlers[eventName] = snapshot.handlers[eventName];
+            }
+        }
+
+        if (snapshot.map && snapshot.map.map) {
+            var mapSnapshot = snapshot.map;
+            mapSnapshot.map.map = {};
+            for (var mapHash in mapSnapshot.cells) {
+                if (mapSnapshot.cells.hasOwnProperty(mapHash)) {
+                    mapSnapshot.map.map[mapHash] = mapSnapshot.cells[mapHash].slice();
+                }
+            }
+            mapSnapshot.map.boundsDirty = mapSnapshot.boundsDirty;
+            mapSnapshot.map.coordBoundsDirty = mapSnapshot.coordBoundsDirty;
+            mapSnapshot.map.boundsHash = mapSnapshot.boundsHash;
+            mapSnapshot.map.boundsCoords = mapSnapshot.boundsCoords;
+        }
+    },
+
     /**@
      * #Crafty.pause
      * @category Core

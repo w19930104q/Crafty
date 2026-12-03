@@ -1,5 +1,40 @@
 var Crafty = require("../core/core.js");
 
+function captureViewportState() {
+    var viewport = Crafty.viewport;
+    if (!viewport) return null;
+    return {
+        x: viewport._x,
+        y: viewport._y,
+        scale: viewport._scale,
+        width: viewport._width,
+        height: viewport._height,
+        publicWidth: viewport.width,
+        publicHeight: viewport.height,
+        bounds: viewport.bounds,
+        clampToEntities: viewport.clampToEntities
+    };
+}
+
+function restoreViewportState(state) {
+    var viewport = Crafty.viewport;
+    if (!viewport || !state) return;
+
+    if (typeof state.x === "number") viewport._x = state.x;
+    if (typeof state.y === "number") viewport._y = state.y;
+    if (typeof state.scale === "number") viewport._scale = state.scale;
+    if (typeof state.width === "number") viewport._width = state.width;
+    if (typeof state.height === "number") viewport._height = state.height;
+    if (typeof state.publicWidth === "number" && typeof viewport.width !== "undefined" && !viewport._defineViewportProperties) {
+        viewport.width = state.publicWidth;
+    }
+    if (typeof state.publicHeight === "number" && typeof viewport.height !== "undefined" && !viewport._defineViewportProperties) {
+        viewport.height = state.publicHeight;
+    }
+    viewport.bounds = state.bounds;
+    viewport.clampToEntities = state.clampToEntities;
+}
+
 module.exports = {
     _scenes: {},
     _current: null,
@@ -129,9 +164,21 @@ module.exports = {
      * 
      * @see Crafty.defineScene
      * @see Crafty.scene
+     *
+     * An unknown scene is logged with `Crafty.error` and leaves the current
+     * scene, entities, viewport, and event handlers unchanged. If a registered
+     * scene's initialization throws, the transition rolls back to the previous
+     * stage state and the original error is rethrown. A successful switch keeps
+     * the existing SceneDestroy, cleanup, SceneChange, and initialization order.
      */
     enterScene: function(name, data) {
         if (typeof data === "function") throw "Scene data cannot be a function";
+
+        var targetScene = this._scenes && this._scenes[name];
+        if (!targetScene || typeof targetScene.initialize !== "function") {
+            Crafty.error('The scene "' + name + '" does not exist');
+            return;
+        }
 
         // ---FYI---
         // this._current is the name (ID) of the scene in progress.
@@ -139,33 +186,52 @@ module.exports = {
         // {'Opening scene': {'initialize': fnA, 'uninitialize': fnB},
         //  'Another scene': {'initialize': fnC, 'uninitialize': fnD}}
 
-        Crafty.trigger("SceneDestroy", {
-            newScene: name
-        });
-        Crafty.viewport.reset();
-
-        Crafty("2D").each(function() {
-            if (!this.has("Persist")) this.destroy();
-        });
-        // uninitialize previous scene
-        if (
-            this._current !== null &&
-            "uninitialize" in this._scenes[this._current]
-        ) {
-            this._scenes[this._current].uninitialize.call(this);
-        }
-        // initialize next scene
         var oldScene = this._current;
-        this._current = name;
-        Crafty.trigger("SceneChange", {
-            oldScene: oldScene,
-            newScene: name
-        });
+        var coreSnapshot = Crafty._captureSceneSnapshot
+            ? Crafty._captureSceneSnapshot()
+            : null;
+        var viewportSnapshot = captureViewportState();
+        var sceneSnapshot = {};
+        var sceneName;
+        for (sceneName in this._scenes) {
+            if (this._scenes.hasOwnProperty(sceneName)) {
+                sceneSnapshot[sceneName] = this._scenes[sceneName];
+            }
+        }
 
-        if (this._scenes.hasOwnProperty(name)) {
-            this._scenes[name].initialize.call(this, data);
-        } else {
-            Crafty.error('The scene "' + name + '" does not exist');
+        try {
+            Crafty.trigger("SceneDestroy", {
+                newScene: name
+            });
+            Crafty.viewport.reset();
+
+            Crafty("2D").each(function() {
+                if (!this.has("Persist")) this.destroy();
+            });
+            // uninitialize previous scene
+            if (
+                oldScene !== null &&
+                this._scenes[oldScene] &&
+                "uninitialize" in this._scenes[oldScene]
+            ) {
+                this._scenes[oldScene].uninitialize.call(this);
+            }
+            // initialize next scene
+            this._current = name;
+            Crafty.trigger("SceneChange", {
+                oldScene: oldScene,
+                newScene: name
+            });
+
+            targetScene.initialize.call(this, data);
+        } catch (error) {
+            if (coreSnapshot && Crafty._restoreSceneSnapshot) {
+                Crafty._restoreSceneSnapshot(coreSnapshot);
+            }
+            restoreViewportState(viewportSnapshot);
+            this._scenes = sceneSnapshot;
+            this._current = oldScene;
+            throw error;
         }
 
         return;
