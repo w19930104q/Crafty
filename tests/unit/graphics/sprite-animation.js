@@ -1072,16 +1072,97 @@
     _.strictEqual(ret, spriteAnimation, "Correctly returns self.");
   });
 
-  test("Try to play an animation after it ends", function(_) {
+  test("Do not emit AnimationEnd again after resuming a finished run", function(_) {
     spriteAnimation.animate("count");
     Crafty.timer.simulateFrames(10);
     spriteAnimation.resumeAnimation();
     Crafty.timer.simulateFrames(1);
     _.deepEqual(
       finishedAnimations,
-      ["count", "count"],
-      "Expected the animation to end twice"
+      ["count"],
+      "Expected the animation to end once for the fixed run"
     );
+  });
+
+  test("Boss slash timeline holds wind-up frames three times and flashes the hit frame", function(_) {
+    var bossEvents = [];
+    var bossEnds = 0;
+    var trace = [];
+    var reel;
+
+    spriteAnimation.reel("bossSlash", 400, [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+      [3, 0]
+    ], {
+      baseDuration: 100,
+      multipliers: [3, 3, 1, 1]
+    });
+
+    reel = spriteAnimation.getReel("bossSlash");
+    spriteAnimation.bind("FrameChange", function(changeData) {
+      bossEvents.push(changeData.currentFrame);
+    });
+    spriteAnimation.bind("AnimationEnd", function() {
+      bossEnds += 1;
+    });
+
+    spriteAnimation.animate("bossSlash");
+    trace.push([reel.currentFrame, reel.frameRemaining]);
+
+    Crafty.timer.simulateFrames(1, 50);
+    trace.push([reel.currentFrame, reel.frameRemaining]);
+    Crafty.timer.simulateFrames(1, 50);
+    trace.push([reel.currentFrame, reel.frameRemaining]);
+
+    _.deepEqual(reel.frameDurations, [300, 300, 100, 100], "Frame durations use the 3x wind-up and one short hit");
+    _.strictEqual(reel.currentFrame, 0, "Still on the first wind-up frame after 100ms");
+    _.strictEqual(reel.frameRemaining, 200, "Two hundred milliseconds remain in the first 300ms frame");
+
+    spriteAnimation.pauseAnimation();
+    Crafty.timer.simulateFrames(3, 50);
+    _.strictEqual(reel.currentFrame, 0, "Pause freezes the frame index");
+    _.strictEqual(reel.frameRemaining, 200, "Pause preserves the remaining frame time");
+
+    spriteAnimation.resumeAnimation();
+    for (var i = 0; i < 14; i += 1) {
+      Crafty.timer.simulateFrames(1, 50);
+      trace.push([reel.currentFrame, Math.round(reel.frameRemaining)]);
+    }
+
+    _.deepEqual(
+      trace,
+      [
+        [0, 300],
+        [0, 250],
+        [0, 200],
+        [0, 150],
+        [0, 100],
+        [0, 50],
+        [1, 300],
+        [1, 250],
+        [1, 200],
+        [1, 150],
+        [1, 100],
+        [1, 50],
+        [2, 100],
+        [2, 50],
+        [3, 100],
+        [3, 50],
+        [3, 0]
+      ],
+      "Each fixed step records the exact index and remaining frame time"
+    );
+    _.deepEqual(bossEvents, [1, 2, 3], "Frame changes visit each later Boss frame in order");
+    _.strictEqual(bossEnds, 1, "AnimationEnd fires exactly once");
+    _.deepEqual(finishedAnimations, ["bossSlash"], "The shared end recorder also sees one callback");
+    _.strictEqual(spriteAnimation.isPlaying(), false, "The timeline stops at its last frame");
+
+    spriteAnimation.resumeAnimation();
+    Crafty.timer.simulateFrames(2, 50);
+    _.strictEqual(bossEnds, 1, "Resuming the completed run does not repeat the end callback");
+    _.deepEqual(bossEvents, [1, 2, 3], "No frame events are replayed after completion");
   });
 
   test("Play an animation twice", function(_) {
